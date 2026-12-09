@@ -2082,6 +2082,116 @@ class MatchSimulation {
       scoreEstimate: this.computeCampaignScore()
     };
   }
+
+  // === 관리자 전지적 관전(God View) 스냅샷 — 전장의 안개 없이 양 진영 전체 실시간 제공 ===
+  getAdminView() {
+    const allUnits = {};
+    for (const u of Object.values(this.world.units)) {
+      if (u.destroyed) continue;
+      const gen = GENERALS[u.commanderId];
+      const dep = u.deputyId ? GENERALS[u.deputyId] : null;
+      allUnits[u.unitId] = {
+        unitId: u.unitId,
+        unitName: u.unitName,
+        faction: u.faction,
+        commanderName: gen?.name || u.commanderId,
+        deputyName: dep?.name || null,
+        hexKey: u.hexKey,
+        nextHex: u.path[0] || u.hexKey,
+        moveProgress: Number(Math.min(1, Math.max(0, u.moveProgress || 0)).toFixed(2)),
+        isMoving: u.path.length > 0,
+        pathPreview: u.path.slice(0, 18),
+        targetHex: u.targetHex,
+        action: u.action,
+        morale: Math.round(u.morale),
+        supplies: Math.round(u.supplies),
+        supplyConnected: u.supplyConnected,
+        totalTroops: u.stats.totalTroops,
+        eliteRatio: u.stats.eliteRatio,
+        composition: { ...u.composition },
+        ambushReady: u.ambushReady
+      };
+    }
+
+    const castles = {};
+    for (const [id, c] of Object.entries(this.world.castles)) {
+      const m = this.map.castles[id];
+      castles[id] = {
+        id,
+        name: c.name,
+        hexKey: c.hexKey,
+        col: m.col,
+        row: m.row,
+        faction: c.faction,
+        isHQ: !!c.isHQ,
+        weight: c.weight,
+        defense: Math.round(c.defense),
+        maxDefense: c.maxDefense,
+        supplies: Math.round(c.supplies)
+      };
+    }
+
+    const messengers = this.world.messengers.map((m) => ({
+      id: m.id,
+      faction: m.faction,
+      kind: m.kind,
+      currentHex: m.currentHex,
+      nextHex: m.path[m.pathIndex + 1] || m.currentHex,
+      stepProgress: Number((m.stepProgress || 0).toFixed(2)),
+      etaDays: m.etaDays,
+      etaRealSec: m.etaRealSec,
+      label: m.label
+    }));
+
+    const fires = {};
+    for (const [hk, f] of Object.entries(this.world.fires)) {
+      fires[hk] = Number(f.intensity.toFixed(1));
+    }
+
+    const reserveTotals = {
+      SHU: Object.values(this.world.hqReserves.SHU || {}).reduce((s, v) => s + Number(v || 0), 0),
+      WEI: Object.values(this.world.hqReserves.WEI || {}).reduce((s, v) => s + Number(v || 0), 0)
+    };
+
+    const combinedLogs = [...this.reportLogs.SHU, ...this.reportLogs.WEI]
+      .sort((a, b) => (b.day || 0) - (a.day || 0))
+      .slice(0, 60);
+
+    return {
+      matchId: this.matchId,
+      status: this.status,
+      mode: this.mode,
+      players: this.players,
+      geminiEnabled: !!this.geminiApiKey,
+      gameDay: Number(this.world.gameDay.toFixed(2)),
+      durationDays: this.world.durationDays,
+      realSecondsPerGameDay: this.realSecondsPerGameDay,
+      caoCaoExpedition: { ...this.world.caoCaoExpedition },
+      grandStrategies: this.world.grandStrategies,
+      castles,
+      units: allUnits,
+      supplyNetworks: {
+        SHU: {
+          activeSupplyHexes: this.world.supplyNetworks.SHU?.activeSupplyHexes || [],
+          blockedEdges: this.world.supplyNetworks.SHU?.blockedEdges || []
+        },
+        WEI: {
+          activeSupplyHexes: this.world.supplyNetworks.WEI?.activeSupplyHexes || [],
+          blockedEdges: this.world.supplyNetworks.WEI?.blockedEdges || []
+        }
+      },
+      messengers,
+      fires,
+      combatEvents: this.world.combatEvents,
+      reserveTotals,
+      hqSupplies: {
+        SHU: Math.round(this.world.castles.jiamengguan?.supplies || 0),
+        WEI: Math.round(this.world.castles.changan?.supplies || 0)
+      },
+      scoreEstimate: this.computeCampaignScore(),
+      combinedLogs
+    };
+  }
 }
 
 module.exports = { MatchSimulation };

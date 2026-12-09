@@ -20,23 +20,61 @@ const VALID_ACTIONS = new Set([
   "RETREAT"
 ]);
 
-async function callGeminiJSON(systemPrompt, userPrompt, apiKey, timeoutMs = 11000) {
+// 관리자 관전 대시보드용 실시간 Gemini 호출 통계
+const geminiStats = {
+  totalCalls: 0,
+  successCalls: 0,
+  fallbackCalls: 0,
+  salvagedCalls: 0,
+  lastModel: DEFAULT_MODEL,
+  lastError: null,
+  lastCallAt: null
+};
+
+function getGeminiStats() {
+  return { ...geminiStats };
+}
+
+function salvagePartialJSON(raw) {
+  if (!raw || typeof raw !== "string") return null;
+  const actionMatch = raw.match(/"action"\s*:\s*"([A-Z_]+)"/);
+  if (!actionMatch) return null;
+  const targetMatch = raw.match(/"targetHex"\s*:\s*"(\d+,\d+)"/);
+  const reasonMatch = raw.match(/"reasoning"\s*:\s*"([^"\n]{2,120})/);
+  const reportMatch = raw.match(/"reportToHQ"\s*:\s*"([^"\n]{2,220})/);
+  return {
+    action: actionMatch[1],
+    targetHex: targetMatch ? targetMatch[1] : null,
+    reasoning: reasonMatch ? reasonMatch[1].trim() : "현지 전술 판단 완료",
+    reportToHQ: reportMatch ? reportMatch[1].trim() : "전령으로 현장 작전 개시를 보고드리옵니다."
+  };
+}
+
+async function callGeminiJSON(systemPrompt, userPrompt, apiKey, timeoutMs = 13000, responseSchema = null) {
   const key = apiKey || process.env.GEMINI_API_KEY;
   if (!key) return null;
+
+  const model = process.env.GEMINI_MODEL || DEFAULT_MODEL;
+  geminiStats.totalCalls += 1;
+  geminiStats.lastModel = model;
+  geminiStats.lastCallAt = Date.now();
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const model = process.env.GEMINI_MODEL || DEFAULT_MODEL;
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       model
     )}:generateContent?key=${encodeURIComponent(key)}`;
 
     const generationConfig = {
-      maxOutputTokens: 800,
+      // thinking 토큰 + 한국어 JSON 출력이 중간에 절대 잘리지 않도록 충분한 상한 부여
+      maxOutputTokens: 2048,
       responseMimeType: "application/json"
     };
+    if (responseSchema) {
+      generationConfig.responseSchema = responseSchema;
+    }
 
     // Gemini 3.x / 4.x 모델은 thinkingLevel 사용 (flash-lite 계열은 MINIMAL 지원으로 응답 속도·비용 최적화)
     if (/gemini-(3|4)/i.test(model)) {
@@ -57,7 +95,10 @@ async function callGeminiJSON(systemPrompt, userPrompt, apiKey, timeoutMs = 1100
 
     if (!res.ok) {
       const errText = await res.text().catch(() => "");
-      console.warn(`[Gemini:${model}] HTTP ${res.status}: ${errText.slice(0, 180)}`);
+      const errMsg = `HTTP ${res.status}: ${errText.slice(0, 180)}`;
+      geminiStats.fallbackCalls += 1;
+      geminiStats.lastError = errMsg;
+      console.warn(`[Gemini:${model}] ${errMsg}`);
       return null;
     }
 
@@ -66,17 +107,75 @@ async function callGeminiJSON(systemPrompt, userPrompt, apiKey, timeoutMs = 1100
     // thought 요약 파트를 제외하고 최종 JSON 텍스트 파트 추출
     const textPart = parts.find((p) => !p.thought && typeof p.text === "string") || parts[0];
     const text = textPart?.text;
-    if (!text) return null;
+    if (!text) {
+      geminiStats.fallbackCalls += 1;
+      geminiStats.lastError = "Empty response content";
+      return null;
+    }
 
     const cleaned = text.replace(/^```json\s*/i, "").replace(/\s*```$/i, "").trim();
-    return JSON.parse(cleaned);
+    try {
+      const parsed = JSON.parse(cleaned);
+      geminiStats.successCalls += 1;
+      geminiStats.lastError = null;
+      return parsed;
+    } catch (parseErr) {
+      // 혹시 문자열 끝부분이 미세하게 잘린 경우 핵심 필드 복구
+      const salvaged = salvagePartialJSON(cleaned);
+      if (salvaged) {
+        geminiStats.successCalls += 1;
+        geminiStats.salvagedCalls += 1;
+        geminiStats.lastError = null;
+        return salvaged;
+      }
+      geminiStats.fallbackCalls += 1;
+      geminiStats.lastError = parseErr.message;
+      console.warn(`[Gemini] JSON 파싱 폴백 전환: ${parseErr.message}`);
+      return null;
+    }
   } catch (err) {
+    geminiStats.fallbackCalls += 1;
+    geminiStats.lastError = err.message;
     console.warn(`[Gemini] 호출 폴백 전환: ${err.message}`);
     return null;
   } finally {
     clearTimeout(timer);
   }
 }
+
+const GRAND_STRATEGY_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    complexityDebuff: { type: "INTEGER" },
+    advisorNote: { type: "STRING" },
+    strategicBias: {
+      type: "OBJECT",
+      properties: {
+        aggression: { type: "NUMBER" },
+        defense: { type: "NUMBER" },
+        supplyRaid: { type: "NUMBER" },
+        fireTactics: { type: "NUMBER" },
+        siegeFocus: { type: "NUMBER" }
+      },
+      required: ["aggression", "defense", "supplyRaid", "fireTactics", "siegeFocus"]
+    }
+  },
+  required: ["complexityDebuff", "advisorNote", "strategicBias"]
+};
+
+const COMMANDER_DECISION_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    action: {
+      type: "STRING",
+      enum: ["MARCH", "ATTACK", "SIEGE", "FIRE_ATTACK", "AMBUSH", "DEFEND", "RAID_SUPPLY", "RESUPPLY", "RETREAT"]
+    },
+    targetHex: { type: "STRING" },
+    reasoning: { type: "STRING" },
+    reportToHQ: { type: "STRING" }
+  },
+  required: ["action", "targetHex", "reasoning", "reportToHQ"]
+};
 
 /**
  * 1) 대전략 복잡도 평가 및 전술 가중치 추출
@@ -87,25 +186,14 @@ async function evaluateGrandStrategy(directive, faction, apiKey) {
   if (!key) return fallback;
 
   const sys = `너는 삼국지 한중 공방전(217~219)의 수석 군사 참모다.
-총사령관이 포고한 [대전략] 문장을 평가해 JSON으로만 답하라.
-명확하고 간결한 전략일수록 complexityDebuff가 낮고(0~10), 서로 모순되거나 너무 세세하고 장황하면 휘하 장수들이 혼란스러워 complexityDebuff가 높아진다(15~35).
-반드시 다음 JSON 스키마만 출력하라:
-{
-  "complexityDebuff": 0~35 정수,
-  "advisorNote": "참모의 한 줄 평가 (한국어 사극체, 45자 이내)",
-  "strategicBias": {
-    "aggression": 0.5~1.8,
-    "defense": 0.5~1.8,
-    "supplyRaid": 0.5~1.8,
-    "fireTactics": 0.5~1.8,
-    "siegeFocus": 0.5~1.8
-  }
-}`;
+총사령관이 포고한 [대전략] 문장을 평가해 간결한 JSON으로만 답하라.
+명확하고 간결할수록 complexityDebuff가 낮고(0~10), 모순되거나 지나치게 장황하면 높아진다(15~35).
+advisorNote는 반드시 40자 이내 한국어 사극체 한 문장으로 작성하라.`;
 
   const prompt = `진영: ${faction === "SHU" ? "촉한(유비)" : "조위(조조)"}
 포고된 대전략: "${directive}"`;
 
-  const parsed = await callGeminiJSON(sys, prompt, key, 8000);
+  const parsed = await callGeminiJSON(sys, prompt, key, 10000, GRAND_STRATEGY_SCHEMA);
   if (!parsed || typeof parsed.complexityDebuff !== "number") return fallback;
 
   const clampBias = (v) => Math.max(0.5, Math.min(1.8, Number(v) || 1.0));
@@ -227,7 +315,7 @@ async function decideCommanderAction(ctx, apiKey) {
     nearestFriendlySupplyCastle: ctx.nearestFriendlyCastle
   });
 
-  const parsed = await callGeminiJSON(sys, prompt, key, 10000);
+  const parsed = await callGeminiJSON(sys, prompt, key, 13000, COMMANDER_DECISION_SCHEMA);
   if (!parsed || !VALID_ACTIONS.has(parsed.action)) return fallback;
 
   const targetHex =
@@ -534,5 +622,6 @@ module.exports = {
   evaluateGrandStrategy,
   heuristicEvaluateGrandStrategy,
   decideCommanderAction,
-  heuristicCommanderDecision
+  heuristicCommanderDecision,
+  getGeminiStats
 };

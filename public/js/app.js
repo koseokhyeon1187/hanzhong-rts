@@ -118,6 +118,21 @@
   window.addEventListener("DOMContentLoaded", () => {
     const nickInput = document.getElementById("nickname-input");
     if (nickInput && myNickname) nickInput.value = myNickname;
+
+    try {
+      const saved = JSON.parse(sessionStorage.getItem("hanzhong_active_session") || "null");
+      if (saved && saved.matchId) {
+        document.getElementById("match-id-input").value = saved.matchId;
+        if (saved.mode) document.getElementById("mode-select").value = saved.mode;
+        if (saved.faction) {
+          selectedFaction = saved.faction;
+          document.querySelectorAll(".faction-btn").forEach((b) => {
+            b.classList.toggle("active", b.dataset.faction === saved.faction);
+          });
+        }
+      }
+    } catch {}
+
     checkServerHealth();
     updateFormUnitPreview();
   });
@@ -138,6 +153,7 @@
     const geminiApiKey = document.getElementById("gemini-key-input").value.trim();
 
     currentMatchId = matchId;
+    currentMode = mode;
     myFaction = selectedFaction;
     myNickname = nickname;
     localStorage.setItem("hanzhong_nickname", myNickname);
@@ -176,10 +192,72 @@
     alert(`[입장 거부]\n${msg.reason}`);
   });
 
+  let inActiveMatch = false;
+  let currentMode = "PVP";
+  let reconnectTimer = null;
+
+  function saveActiveSession() {
+    if (!currentMatchId) return;
+    sessionStorage.setItem(
+      "hanzhong_active_session",
+      JSON.stringify({
+        matchId: currentMatchId,
+        faction: myFaction,
+        nickname: myNickname,
+        mode: currentMode
+      })
+    );
+  }
+
+  function clearActiveSession() {
+    inActiveMatch = false;
+    sessionStorage.removeItem("hanzhong_active_session");
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+  }
+
+  // 브라우저/모바일 뒤로가기(popstate) 시 튕김 방지: 모달이 열려 있으면 모달만 닫고, 대전 중이면 페이지 이탈 차단
+  window.addEventListener("popstate", () => {
+    const fModal = document.getElementById("form-unit-modal");
+    const aModal = document.getElementById("api-modal");
+    if (fModal && !fModal.classList.contains("hidden")) {
+      fModal.classList.add("hidden");
+      return;
+    }
+    if (aModal && !aModal.classList.contains("hidden")) {
+      aModal.classList.add("hidden");
+      return;
+    }
+    if (inActiveMatch) {
+      history.pushState({ hanzhongUi: "in_game" }, "", window.location.href);
+      window.appendReportLog({
+        day: latestView?.gameDay || 1,
+        origin: "사령부 안내",
+        text: "대전 중 뒤로가기가 방지되었습니다. 부대 창을 닫으려면 [닫기/✕], 대전을 끝내려면 상단 [대전 종료]를 눌러주세요.",
+        urgent: false
+      });
+    }
+  });
+
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      document.getElementById("form-unit-modal")?.classList.add("hidden");
+      document.getElementById("api-modal")?.classList.add("hidden");
+    }
+  });
+
   function enterBattlefield(msg) {
     staticData = msg.staticData;
     latestView = msg.view;
     myFaction = msg.faction;
+    inActiveMatch = true;
+    saveActiveSession();
+
+    try {
+      history.pushState({ hanzhongUi: "in_game" }, "", window.location.href);
+    } catch {}
 
     document.getElementById("lobby-overlay").classList.add("hidden");
     document.getElementById("game-container").classList.remove("hidden");
@@ -190,13 +268,13 @@
     hist.forEach((rep) => window.appendReportLog(rep));
 
     const firstUnit = Object.values(latestView.knownFriendlyUnits || {})[0];
-    if (firstUnit) selectedUnitId = firstUnit.unitId;
+    if (firstUnit && !selectedUnitId) selectedUnitId = firstUnit.unitId;
     mapRenderer.selectedUnitId = selectedUnitId;
 
     syncUI();
     setTimeout(() => {
       mapRenderer.resize();
-      mapRenderer.centerOnHex(latestView.hqHex);
+      mapRenderer.centerOnHex(latestView.hqHex, 0.56);
     }, 60);
   }
 
@@ -225,6 +303,7 @@
   });
 
   window.rtsWS.on("MATCH_ENDED", (msg) => {
+    clearActiveSession();
     const title =
       msg.winner === "NONE"
         ? "대전 종료"
@@ -238,8 +317,30 @@
   window.rtsWS.on("DISCONNECTED", () => {
     const conn = document.getElementById("hud-connection-status");
     if (conn) {
-      conn.textContent = "● 연결 끊김";
-      conn.style.color = "#eb7a77";
+      conn.textContent = "● 재연결 시도 중...";
+      conn.style.color = "#e09f3e";
+    }
+    // 대전 중 일시적 연결 끊김 시 자동 재접속 및 방 자동 복귀
+    if (inActiveMatch && currentMatchId && !reconnectTimer) {
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        if (!inActiveMatch) return;
+        window.rtsWS.connect(() => {
+          const c = document.getElementById("hud-connection-status");
+          if (c) {
+            c.textContent = "● 실시간 연결됨";
+            c.style.color = "#49c085";
+          }
+          window.rtsWS.send({
+            action: "JOIN_MATCH",
+            matchId: currentMatchId,
+            faction: myFaction,
+            playerId: myPlayerId,
+            nickname: myNickname,
+            mode: currentMode
+          });
+        });
+      }, 2000);
     }
   });
 
@@ -430,11 +531,26 @@
     }
   }
 
+  function openModalSafely(modalEl) {
+    modalEl.classList.remove("hidden");
+    try {
+      history.pushState({ hanzhongUi: "modal" }, "", window.location.href);
+    } catch {}
+  }
+
+  function closeModalSafely(modalEl) {
+    modalEl.classList.add("hidden");
+  }
+
   document.getElementById("open-form-unit-btn").addEventListener("click", () => {
     populateFormModal();
-    formModal.classList.remove("hidden");
+    openModalSafely(formModal);
   });
-  document.getElementById("close-modal-btn").addEventListener("click", () => formModal.classList.add("hidden"));
+  document.getElementById("close-modal-btn").addEventListener("click", () => closeModalSafely(formModal));
+  document.getElementById("cancel-form-unit-btn")?.addEventListener("click", () => closeModalSafely(formModal));
+  formModal.addEventListener("click", (e) => {
+    if (e.target === formModal) closeModalSafely(formModal);
+  });
 
   TROOP_IDS.forEach((k) => {
     const el = document.getElementById(`input-${k}`);

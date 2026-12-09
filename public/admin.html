@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>한중 공방전 | 관리자 전지적 관전 모드 (God View)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700&family=Noto+Serif+KR:wght@600;700;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./css/style.css" />
+  <style>
+    .admin-grid {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 270px 1fr 330px;
+      gap: 8px;
+      padding: 8px;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .room-card {
+      background: #10141b;
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      padding: 9px 10px;
+      margin-bottom: 8px;
+      cursor: pointer;
+      transition: border-color 0.15s ease;
+    }
+    .room-card:hover { border-color: var(--border-strong); }
+    .room-card.active { border-color: var(--bronze-gold); background: rgba(214, 164, 86, 0.08); }
+    .room-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; font-size: 0.84rem; font-weight: 700; }
+    .room-meta { font-size: 0.74rem; color: var(--text-secondary); line-height: 1.45; }
+    .stat-strip {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      padding: 8px 10px;
+      background: #10141a;
+      border-bottom: 1px solid var(--border-subtle);
+      font-size: 0.76rem;
+    }
+    .faction-box {
+      background: #151b24;
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      padding: 7px 9px;
+      line-height: 1.45;
+    }
+    .faction-box.shu { border-left: 3px solid var(--shu-bright); }
+    .faction-box.wei { border-left: 3px solid var(--wei-bright); }
+    .gemini-telemetry {
+      padding: 8px 10px;
+      background: #10141a;
+      border-top: 1px solid var(--border-subtle);
+      font-size: 0.74rem;
+      color: var(--text-secondary);
+      line-height: 1.5;
+    }
+    .unit-mini {
+      padding: 6px 8px;
+      margin-bottom: 6px;
+      background: #10141b;
+      border: 1px solid var(--border-subtle);
+      border-radius: 5px;
+      font-size: 0.75rem;
+      line-height: 1.42;
+    }
+    .unit-mini.shu { border-left: 3px solid var(--shu-bright); }
+    .unit-mini.wei { border-left: 3px solid var(--wei-bright); }
+    .tab-row {
+      display: flex;
+      gap: 6px;
+      padding: 6px 10px;
+      border-bottom: 1px solid var(--border-subtle);
+      background: #11161d;
+    }
+    .tab-btn {
+      flex: 1;
+      background: #171d26;
+      color: var(--text-secondary);
+      border: 1px solid var(--border-subtle);
+      border-radius: 5px;
+      padding: 5px 8px;
+      font-size: 0.76rem;
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      border-color: var(--bronze-gold);
+      color: var(--bronze-gold);
+      background: rgba(214, 164, 86, 0.1);
+    }
+  </style>
+</head>
+<body>
+  <!-- 관리자 인증 오버레이 -->
+  <div id="admin-auth-overlay" class="overlay">
+    <div class="lobby-card compact" style="width: 440px;">
+      <div class="lobby-crest">ADMIN · GOD VIEW SPECTATOR</div>
+      <h1>관리자 전지적 관전 모드</h1>
+      <p class="subtitle">전장의 안개 없이 촉한·조위 양 진영의 기동, 보급선, 전령, Gemini API 호출 현황을 실시간으로 관전합니다.</p>
+      <div class="form-group">
+        <label for="admin-pw-input">관리자 비밀번호 <span class="label-note">(서버 미설정 시 기본값: admin)</span></label>
+        <input type="password" id="admin-pw-input" value="admin" placeholder="비밀번호 입력" autocomplete="off" />
+      </div>
+      <button type="button" id="admin-login-btn" class="primary-btn full-width">관전실 입장</button>
+      <p id="admin-auth-status" class="status-text">서버 연결 대기 중...</p>
+      <div style="text-align: center; margin-top: 10px;">
+        <a href="/" style="color: #8b95a5; font-size: 0.78rem; text-decoration: none;">← 일반 플레이어 로비로 돌아가기</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- 관리자 관전 메인 화면 -->
+  <div id="admin-container" class="hidden" style="display: flex; flex-direction: column; height: 100vh;">
+    <header class="hud-bar">
+      <div class="hud-left">
+        <span class="badge" style="background:#5a4320; color:#f7d58b;">관리자 전지적 관전</span>
+        <span id="admin-room-badge" class="hud-item">관전 방: <strong>미선택</strong></span>
+        <span id="admin-conn-badge" class="hud-item online">● 연결됨</span>
+      </div>
+
+      <div class="hud-center">
+        <div class="timer-box">
+          <span class="timer-label">전황 경과</span>
+          <span id="admin-game-day" class="timer-value">대기 중</span>
+          <span id="admin-expedition-badge" class="timer-sub">조조 친정 10만: -</span>
+        </div>
+      </div>
+
+      <div class="hud-right">
+        <span id="admin-score-badge" class="hud-item">승점: <strong>촉 0 vs 위 0</strong></span>
+        <button type="button" id="admin-refresh-btn" class="ghost-btn">방 새로고침</button>
+        <button type="button" id="admin-end-room-btn" class="danger-btn">선택 방 종료</button>
+        <a href="/" class="ghost-btn" style="text-decoration:none;">플레이 화면</a>
+      </div>
+    </header>
+
+    <main class="admin-grid">
+      <!-- 좌측: 활성 대전 방 목록 + Gemini API 실시간 통계 -->
+      <section class="panel">
+        <div class="panel-header">
+          <h2>진행 중인 대전 방</h2>
+          <span id="admin-room-count" class="hint-text">0개</span>
+        </div>
+        <div id="admin-rooms-list" class="scroll-area">
+          <div class="empty-msg">현재 진행 중인 대전 방이 없습니다.</div>
+        </div>
+        <div id="admin-gemini-box" class="gemini-telemetry">
+          <strong style="color:#d6a456;">Gemini API 실시간 모니터링</strong><br/>
+          호출: 0회 (성공 0 / 폴백 0)<br/>
+          모델: - | 최근 오류: 없음
+        </div>
+      </section>
+
+      <!-- 중앙: 안개 없는 전지적 실사 작전도 -->
+      <section class="panel">
+        <div class="panel-header">
+          <h2>전지적 실사 작전도 (촉한·조위 실시간 전체 공개)</h2>
+          <div class="map-toolbar">
+            <button type="button" id="adm-zoom-in" class="tool-btn">+</button>
+            <button type="button" id="adm-zoom-out" class="tool-btn">−</button>
+            <button type="button" id="adm-center-hz" class="tool-btn">한중 분지</button>
+            <button type="button" id="adm-fit-all" class="tool-btn">전체 전장</button>
+          </div>
+        </div>
+        <div class="map-legend">
+          <span><i class="swatch ally"></i>촉한(유비)</span>
+          <span><i class="swatch" style="background:#285896;border:1.5px solid #d7e8fb;"></i>조위(조조)</span>
+          <span><i class="swatch supply"></i>촉한 보급선</span>
+          <span><i class="swatch" style="background:#5d9ce6;border-radius:2px;height:4px;"></i>조위 보급선</span>
+          <span><i class="swatch courier"></i>전령</span>
+          <span><i class="swatch fire"></i>화공·교전</span>
+        </div>
+        <div class="map-wrapper">
+          <canvas id="admin-map-canvas"></canvas>
+        </div>
+      </section>
+
+      <!-- 우측: 양 진영 요약 + 부대/통합 전황 로그 -->
+      <section class="panel">
+        <div class="stat-strip">
+          <div class="faction-box shu" id="admin-shu-summary">
+            <strong style="color:#49c085;">촉한 · 유비</strong><br/>병력: -<br/>군량: -
+          </div>
+          <div class="faction-box wei" id="admin-wei-summary">
+            <strong style="color:#5d9ce6;">조위 · 조조</strong><br/>병력: -<br/>군량: -
+          </div>
+        </div>
+
+        <div class="tab-row">
+          <button type="button" class="tab-btn active" data-tab="logs">통합 급보 로그</button>
+          <button type="button" class="tab-btn" data-tab="units">양 진영 전 부대</button>
+        </div>
+
+        <div id="admin-logs-pane" class="scroll-area">
+          <div class="empty-msg">관전할 방을 좌측에서 선택하세요.</div>
+        </div>
+        <div id="admin-units-pane" class="scroll-area hidden"></div>
+      </section>
+    </main>
+  </div>
+
+  <script src="./js/wsClient.js"></script>
+  <script src="./js/admin.js"></script>
+</body>
+</html>

@@ -70,6 +70,11 @@
         전장 합류 및 사령부 개설
       </button>
       <p id="lobby-status" class="status-text">사령부 서버 상태를 확인하는 중...</p>
+      <div style="text-align: center; margin-top: 10px;">
+        <a href="/admin" style="color: #8b95a5; font-size: 0.78rem; text-decoration: none; border-bottom: 1px dashed #3a4658; padding-bottom: 2px;">
+          관리자 전지적 관전 모드 (/admin)
+        </a>
+      </div>
     </div>
   </div>
 
@@ -330,8 +335,9 @@
         </div>
       </div>
 
-      <div class="modal-footer">
-        <button type="button" id="submit-form-unit-btn" class="primary-btn full-width">부대 편성 및 출진 하달</button>
+      <div class="modal-footer" style="display: flex; gap: 8px;">
+        <button type="button" id="cancel-form-unit-btn" class="ghost-btn" style="flex: 0 0 110px;">닫기</button>
+        <button type="button" id="submit-form-unit-btn" class="primary-btn" style="flex: 1;">부대 편성 및 출진 하달</button>
       </div>
     </div>
   </div>
