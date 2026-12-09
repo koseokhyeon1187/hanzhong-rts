@@ -971,6 +971,85 @@ button {
   gap: 6px;
 }
 
+/* 1인 대전 일시정지 리본 & 튜토리얼 & 험지 디버프 */
+.paused-ribbon {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(214, 164, 86, 0.94);
+  color: #12100c;
+  font-weight: 700;
+  font-size: 0.78rem;
+  padding: 6px 14px;
+  border-radius: 999px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+  z-index: 12;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.unit-debuff-pill {
+  margin-top: 4px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(224, 159, 62, 0.14);
+  border: 1px solid rgba(224, 159, 62, 0.4);
+  color: #f3c16c;
+  font-size: 0.7rem;
+  line-height: 1.35;
+}
+
+.tutorial-box {
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 16px 18px;
+  min-height: 195px;
+  font-size: 0.85rem;
+  line-height: 1.65;
+  color: var(--text-primary);
+}
+
+.tutorial-box h3 {
+  font-family: var(--font-serif);
+  color: var(--bronze-gold);
+  font-size: 1.02rem;
+  margin-bottom: 10px;
+}
+
+.tutorial-box ul {
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--text-secondary);
+}
+
+.tutorial-box strong {
+  color: var(--text-primary);
+}
+
+.tutorial-dots {
+  display: flex;
+  justify-content: center;
+  gap: 7px;
+  margin: 12px 0 4px;
+}
+
+.tut-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #2c3544;
+  cursor: pointer;
+}
+
+.tut-dot.active {
+  background: var(--bronze-gold);
+  transform: scale(1.25);
+}
+
 @media (max-width: 1180px) {
   .main-grid {
     grid-template-columns: 265px 1fr 310px;

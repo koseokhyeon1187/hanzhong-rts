@@ -101,8 +101,10 @@
       </div>
 
       <div class="hud-right">
-        <span id="hud-total-troops" class="hud-item">야전 병력: <strong>0명</strong></span>
+        <span id="hud-total-troops" class="hud-item">총 병력: <strong>0</strong></span>
         <span id="hud-hq-supplies" class="hud-item">본영 군량: <strong>0</strong></span>
+        <button type="button" id="solo-pause-btn" class="ghost-btn hidden" title="1인 대전 전용 일시정지 (Space)">⏸ 일시정지</button>
+        <button type="button" id="solo-tutorial-btn" class="ghost-btn hidden" title="1인 대전 튜토리얼 다시 보기">튜토리얼</button>
         <button type="button" id="open-form-unit-btn" class="accent-btn">+ 부대 편성</button>
         <button type="button" id="open-api-modal-btn" class="ghost-btn" title="Gemini API 키 설정">Gemini 설정</button>
         <button type="button" id="force-end-btn" class="danger-btn">대전 종료</button>
@@ -151,6 +153,10 @@
 
         <div class="map-wrapper" id="map-wrapper">
           <canvas id="hex-map-canvas"></canvas>
+
+          <div id="map-paused-ribbon" class="paused-ribbon hidden">
+            ⏸ 1인 대전 일시정지 중 — 지도를 탐색하고 명령을 구상한 뒤 [▶ 재개] 또는 스페이스바를 누르세요
+          </div>
 
           <div id="selected-hex-card" class="hex-intel-card">
             <div class="hex-card-head">
@@ -217,6 +223,7 @@
 
         <div class="quick-tactics">
           <button type="button" class="tactic-chip" data-tactic="지정 지점으로 즉시 진격하여 확보하라.">진격</button>
+          <button type="button" class="tactic-chip" data-tactic="보급로를 벗어나 산악과 숲 험지로 우회 기동하여 지정 지점으로 침투하라!">험지우회</button>
           <button type="button" class="tactic-chip" data-tactic="적 성채를 포위하고 공성전을 개시하라.">공성</button>
           <button type="button" class="tactic-chip" data-tactic="숲과 지형을 이용해 지정 지점에 화공을 펼쳐라!">화공</button>
           <button type="button" class="tactic-chip" data-tactic="인근 숲이나 산악 험지에 매복하여 적을 기습하라.">매복</button>
@@ -360,6 +367,29 @@
       </div>
       <div class="modal-footer">
         <button type="button" id="save-gemini-key-btn" class="primary-btn full-width">이번 대전에 적용</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 1인 대전 전용 인터랙티브 튜토리얼 모달 -->
+  <div id="solo-tutorial-modal" class="overlay hidden">
+    <div class="modal-card" style="max-width: 580px;">
+      <div class="modal-header">
+        <h2>한중 공방전 1인 대전 작전 튜토리얼 (<span id="tut-step-indicator">1 / 5</span>)</h2>
+        <button type="button" id="close-tutorial-btn" class="close-btn">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="tut-content-box" class="tutorial-box"></div>
+        <div class="tutorial-dots" id="tut-dots"></div>
+      </div>
+      <div class="modal-footer" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+        <label style="font-size:0.76rem; color:#8c96a6; display:flex; align-items:center; gap:5px; cursor:pointer;">
+          <input type="checkbox" id="tut-dont-show-again" /> 다음부터 자동 표시 안 함
+        </label>
+        <div style="display:flex; gap:8px;">
+          <button type="button" id="tut-prev-btn" class="ghost-btn">이전</button>
+          <button type="button" id="tut-next-btn" class="primary-btn">다음 단계 →</button>
+        </div>
       </div>
     </div>
   </div>

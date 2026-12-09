@@ -337,6 +337,17 @@ wss.on("connection", (ws) => {
       return;
     }
 
+    if (action === "TOGGLE_PAUSE") {
+      const nextPaused = typeof msg.paused === "boolean" ? msg.paused : !room.sim.paused;
+      const r = room.sim.setPaused(nextPaused);
+      if (!r.ok) {
+        sendJSON(ws, { type: "ACTION_ERROR", reason: r.reason });
+      } else {
+        broadcastMatchEvent(room.sim.matchId, "STATE_UPDATE");
+      }
+      return;
+    }
+
     if (action === "FORCE_END_MATCH") {
       room.sim.stop("NONE", `${faction === "SHU" ? "촉한" : "조위"} 사령관의 요청으로 대전이 종료되었습니다.`);
       matches.delete(room.sim.matchId);

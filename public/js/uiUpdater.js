@@ -11,12 +11,12 @@ const ACTION_LABELS = {
 };
 
 const TERRAIN_KR = {
-  ROAD: "길(가도 · 보급선 최적)",
-  PLAIN: "평지",
-  FOREST: "숲(매복·화공 극대화)",
-  MOUNTAIN: "산악(방어·궁병↑ 기병↓)",
-  RIVER: "강(도하 공격 불리 · 화공 차단)",
-  CASTLE: "성(관문 · 공성전 필요)"
+  ROAD: "길(보급로 · 최고 이속 · 보급선 연결 · 소모 정상)",
+  PLAIN: "평지(비도로 야지 기동 가능 · 보급로 이탈 · 군량+10%)",
+  FOREST: "숲(비도로 기동 가능 · 이속↓ · 군량+25% · 매복/화공↑)",
+  MOUNTAIN: "산악(비도로 험지 기동 가능 · 이속↓↓ · 군량+60% · 피로↑ / 방어·궁병↑)",
+  RIVER: "강(무교량 도하 가능 · 이속↓↓ · 공격-28% · 군량+45% · 화공 차단)",
+  CASTLE: "성(관문 · 보급 거점 · 공성전 필요)"
 };
 
 window.appendReportLog = function (rep) {
@@ -125,9 +125,25 @@ window.updateWorldUI = function (view, ctx) {
 
   document.getElementById("hud-game-day").textContent =
     `제 ${Number(view.gameDay || 1).toFixed(1)} 일 / ${view.durationDays}일`;
-  document.getElementById("hud-timescale-note").textContent = `1일=${view.realSecondsPerGameDay}초`;
+  document.getElementById("hud-timescale-note").textContent = view.paused
+    ? "일시정지"
+    : `1일=${view.realSecondsPerGameDay}초`;
   const pct = Math.min(100, ((view.gameDay || 1) / (view.durationDays || 120)) * 100);
   document.getElementById("hud-day-progress").style.width = `${pct}%`;
+
+  // 1-2. 1인 대전(SOLO_AI) 전용 일시정지·튜토리얼 UI (2인 PvP에서는 완전히 숨김)
+  const isSolo = view.mode === "SOLO_AI";
+  const pauseBtn = document.getElementById("solo-pause-btn");
+  const tutBtn = document.getElementById("solo-tutorial-btn");
+  const pauseRibbon = document.getElementById("map-paused-ribbon");
+  if (pauseBtn) {
+    pauseBtn.classList.toggle("hidden", !isSolo);
+    pauseBtn.textContent = view.paused ? "▶ 재개" : "⏸ 일시정지";
+    pauseBtn.style.borderColor = view.paused ? "#d6a456" : "";
+    pauseBtn.style.color = view.paused ? "#d6a456" : "";
+  }
+  if (tutBtn) tutBtn.classList.toggle("hidden", !isSolo);
+  if (pauseRibbon) pauseRibbon.classList.toggle("hidden", !(isSolo && view.paused));
 
   // 2. 대전략 패널
   if (view.grandStrategy) {
@@ -192,6 +208,10 @@ window.updateWorldUI = function (view, ctx) {
 
     targetSelect.add(new Option(`[${locLabel}] ${u.unitName} · ${u.commanderName}`, u.unitId));
 
+    const liveU = view.liveFriendlyUnits?.[u.unitId];
+    const tDebuff = liveU?.terrainDebuff || null;
+    const debuffHtml = tDebuff ? `<div class="unit-debuff-pill">⚠ ${tDebuff}</div>` : "";
+
     const card = document.createElement("div");
     card.className = `unit-card ${u.unitId === prevVal ? "selected" : ""}`;
     card.innerHTML = `
@@ -211,6 +231,7 @@ window.updateWorldUI = function (view, ctx) {
         <span class="${u.supplyConnected ? "supply-ok" : "supply-cut"}">${
           u.supplyConnected ? "보급선 연결" : "보급선 단절!"
         }</span>
+        ${debuffHtml}
       </div>
       <div class="unit-footer">
         <span>모드: ${u.commandMode} · 충성 ${u.loyalty}</span>

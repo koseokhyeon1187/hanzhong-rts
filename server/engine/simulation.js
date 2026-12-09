@@ -42,6 +42,7 @@ class MatchSimulation {
     this.geminiApiKey = options.geminiApiKey || process.env.GEMINI_API_KEY || "";
 
     this.status = "WAITING"; // WAITING | RUNNING | ENDED
+    this.paused = false; // 1인 대전(SOLO_AI) 전용 일시정지 플래그 (2인 PvP는 항상 false)
     this.winner = null;
     this.endReason = "";
     this.createdAt = Date.now();
@@ -57,6 +58,78 @@ class MatchSimulation {
 
     this.seq = 1;
     this.initWorld();
+  }
+
+  setPaused(flag) {
+    if (this.mode !== "SOLO_AI") {
+      return { ok: false, reason: "일시정지는 1인 대전 모드에서만 사용할 수 있습니다." };
+    }
+    this.paused = !!flag;
+    this.lastTickMs = Date.now();
+    return { ok: true, paused: this.paused };
+  }
+
+  // 도로(보급로) vs 비도로 험지(산악·숲·강·평지) 기동 디버프 계산
+  getUnitTerrainDebuff(unit) {
+    const hex = this.map.hexes[unit.hexKey];
+    if (!hex || hex.terrain === "ROAD" || hex.terrain === "CASTLE" || hex.hasBridge) {
+      return {
+        isOffRoad: false,
+        terrain: hex?.terrain || "ROAD",
+        supplyBurnMult: 1.0,
+        moraleDrainPerDay: 0,
+        speedMult: 1.0,
+        label: null
+      };
+    }
+
+    const comp = unit.composition || {};
+    const total = Math.max(1, unit.stats?.totalTroops || 1);
+    const cavRatio = ((comp.cavalry || 0) + (comp.eliteCavalry || 0)) / total;
+    const gen = GENERALS[unit.commanderId];
+    const hasMountainTrait = gen?.traits?.some((t) => t.id === "mountain_master" || t.id === "terrain_master");
+
+    if (hex.terrain === "MOUNTAIN") {
+      const speedMult = Number(Math.max(0.55, (hasMountainTrait ? 0.96 : 0.84) - cavRatio * 0.32).toFixed(2));
+      return {
+        isOffRoad: true,
+        terrain: "MOUNTAIN",
+        supplyBurnMult: hasMountainTrait ? 1.35 : 1.6,
+        moraleDrainPerDay: hasMountainTrait ? 1.5 : 3.2,
+        speedMult,
+        label: "산악 험지 기동 (이속↓↓ · 군량+60% · 피로↑ · 방어↑)"
+      };
+    }
+    if (hex.terrain === "RIVER") {
+      return {
+        isOffRoad: true,
+        terrain: "RIVER",
+        supplyBurnMult: 1.45,
+        moraleDrainPerDay: 2.5,
+        speedMult: Number(Math.max(0.55, 0.78 - cavRatio * 0.25).toFixed(2)),
+        label: "무교량 강 도하 (이속↓↓ · 공격-28% · 군량+45%)"
+      };
+    }
+    if (hex.terrain === "FOREST") {
+      const speedMult = Number(Math.max(0.68, 0.92 - cavRatio * 0.2).toFixed(2));
+      return {
+        isOffRoad: true,
+        terrain: "FOREST",
+        supplyBurnMult: 1.25,
+        moraleDrainPerDay: 0.9,
+        speedMult,
+        label: "숲 험지 기동 (이속↓ · 군량+25% · 은폐/화공)"
+      };
+    }
+    // PLAIN (비도로 야지)
+    return {
+      isOffRoad: true,
+      terrain: "PLAIN",
+      supplyBurnMult: 1.1,
+      moraleDrainPerDay: 0,
+      speedMult: 0.94,
+      label: "비도로 야지 기동 (보급로 이탈 · 군량+10%)"
+    };
   }
 
   nextId(prefix) {
@@ -526,6 +599,10 @@ class MatchSimulation {
   // === 실시간 시뮬레이션 틱 (1초마다 실행) ===
   tick() {
     if (this.status !== "RUNNING") return;
+    if (this.paused && this.mode === "SOLO_AI") {
+      this.lastTickMs = Date.now();
+      return;
+    }
 
     const now = Date.now();
     const dtSec = Math.min(3.0, Math.max(0.2, (now - this.lastTickMs) / 1000));
@@ -935,8 +1012,16 @@ class MatchSimulation {
         continue;
       }
 
-      const burn = unit.stats.dailySupplyUse * dtDays;
+      const tDebuff = this.getUnitTerrainDebuff(unit);
+      unit.terrainDebuff = tDebuff.label;
+
+      const burn = unit.stats.dailySupplyUse * tDebuff.supplyBurnMult * dtDays;
       unit.supplies = Math.max(0, unit.supplies - burn);
+
+      // 비도로 험지 강행군 피로 누적 (산악·강·숲 행군 중일 때)
+      if (tDebuff.moraleDrainPerDay > 0 && unit.path.length > 0) {
+        unit.morale = Math.max(25, unit.morale - tDebuff.moraleDrainPerDay * dtDays);
+      }
 
       // 보급선이 연결된 경우 (또는 비축 군량이 있는 아군 성채 주둔) 자동 보급 유입
       const castleId = this.map.castleByHex[unit.hexKey];
@@ -1030,9 +1115,12 @@ class MatchSimulation {
       const meta = this.map.terrainMeta[hexObj.terrain];
       let cost = hexObj.hasBridge ? 1.15 : meta ? meta.moveCost : 1.5;
       if (this.world.fires[hexObj.key]?.intensity >= 1.5) cost += 4.5;
-      // 보급로 기습 시 적 성채 정면을 우회하도록 가중치
-      if (preferFlank && hexObj.castleId && this.world.castles[hexObj.castleId]?.faction === enemyFaction) {
-        cost += 6.0;
+      // 험지 우회 / 보급로 기습 시 주 보급로와 적 성채 정면을 피해 산악·숲으로 우회 기동
+      if (preferFlank) {
+        if (hexObj.terrain === "ROAD") cost += 0.9;
+        if (hexObj.castleId && this.world.castles[hexObj.castleId]?.faction === enemyFaction) {
+          cost += 6.0;
+        }
       }
       return cost;
     });
@@ -1124,7 +1212,9 @@ class MatchSimulation {
 
         const gen = GENERALS[unit.commanderId];
         const swiftBonus = gen?.traits?.some((t) => t.id === "swift_march") ? 1.18 : 1.0;
-        const baseHexesPerDay = 7.8 * unit.stats.speedFactor * swiftBonus;
+        const tDebuff = this.getUnitTerrainDebuff(unit);
+        unit.terrainDebuff = tDebuff.label;
+        const baseHexesPerDay = 7.8 * unit.stats.speedFactor * swiftBonus * tDebuff.speedMult;
         unit.moveProgress += (baseHexesPerDay * dtDays) / moveCost;
 
         if (unit.moveProgress >= 1.0) {
@@ -1653,9 +1743,12 @@ class MatchSimulation {
       unit.targetHex = decision.targetHex || unit.hexKey;
       unit.ambushReady = false;
 
-      const preferFlank = decision.action === "RAID_SUPPLY" || decision.action === "AMBUSH";
+      const wantsOffRoadBypass =
+        decision.action === "RAID_SUPPLY" ||
+        decision.action === "AMBUSH" ||
+        /산악|험지|우회|산길|숲으로|야지/.test(String(incomingOrder?.orderText || ""));
       if (unit.targetHex && unit.targetHex !== unit.hexKey) {
-        this.assignUnitPath(unit, unit.targetHex, preferFlank);
+        this.assignUnitPath(unit, unit.targetHex, wantsOffRoadBypass);
       } else {
         unit.path = [];
       }
@@ -2009,6 +2102,7 @@ class MatchSimulation {
         targetHex: u.targetHex,
         action: u.action,
         supplyConnected: u.supplyConnected,
+        terrainDebuff: u.terrainDebuff || this.getUnitTerrainDebuff(u).label,
         totalTroops: u.stats.totalTroops,
         ambushReady: u.ambushReady
       };
@@ -2055,6 +2149,7 @@ class MatchSimulation {
     return {
       matchId: this.matchId,
       mode: this.mode,
+      paused: this.paused,
       faction,
       geminiEnabled: !!this.geminiApiKey,
       gameDay: Number(this.world.gameDay.toFixed(2)),
