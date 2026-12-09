@@ -1,0 +1,15 @@
+{
+  "name": "hanzhong-rts",
+  "version": "1.0.0",
+  "description": "한중 공방전 (217~219) - Google Gemini API 기반 2인 실시간 텍스트형 육각맵 RTS",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js"
+  },
+  "dependencies": {
+    "dotenv": "^17.3.1",
+    "express": "^5.1.0",
+    "ws": "^8.18.3"
+  }
+}

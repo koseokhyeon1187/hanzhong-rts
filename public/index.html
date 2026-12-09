@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>한중 공방전 (217~219) | Gemini AI 2인 실시간 텍스트 육각맵 RTS</title>
+  <meta name="description" content="구글 제미나이 API 기반 현지 AI 지휘관, 전령 지연, 전장의 안개, 도로 간선 보급선을 구현한 한중 공방전 2인 실시간 텍스트 RTS 사령부" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700&family=Noto+Serif+KR:wght@600;700;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body>
+  <!-- 로비 오버레이 -->
+  <div id="lobby-overlay" class="overlay">
+    <div class="lobby-card">
+      <div class="lobby-crest">漢中攻防戰 · 217–219</div>
+      <h1>한중 공방전 사령부</h1>
+      <p class="subtitle">Gemini AI 현지 지휘관 · 전령 지연 · 전장의 안개 · 실사 지형 초대형 광역 전장 실시간 텍스트 RTS</p>
+
+      <div class="lobby-grid">
+        <div class="form-group">
+          <label for="nickname-input">총사령관 호칭</label>
+          <input type="text" id="nickname-input" placeholder="예: 와룡선생, 위무제" autocomplete="off" />
+        </div>
+        <div class="form-group">
+          <label for="match-id-input">대전 방 코드 (2인 대전 시 동일 코드)</label>
+          <input type="text" id="match-id-input" value="hanzhong-01" placeholder="예: hanzhong-01" autocomplete="off" />
+        </div>
+      </div>
+
+      <div class="lobby-grid">
+        <div class="form-group">
+          <label for="mode-select">대전 방식</label>
+          <select id="mode-select">
+            <option value="PVP">2인 실시간 대전 (촉한 vs 조위)</option>
+            <option value="SOLO_AI">1인 플레이 (상대 AI 총사령관 대전)</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="timescale-select">게임 시간 비율 (제한 120일)</label>
+          <select id="timescale-select">
+            <option value="60" selected>정식: 1일 = 1분 (60초 · 총 120분)</option>
+            <option value="30">중속: 1일 = 30초 (총 60분)</option>
+            <option value="15">고속 테스트: 1일 = 15초 (총 30분)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label>지휘 진영 선택</label>
+        <div class="faction-select">
+          <button type="button" class="faction-btn active" data-faction="SHU">
+            <strong>촉한 · 유비 총지휘부 (초기 8만)</strong>
+            <span>야전 5.5만 + 예비 2.5만 | 조조 친정 10만 합류 전 양평관·정군산·남정 탈취</span>
+          </button>
+          <button type="button" class="faction-btn" data-faction="WEI">
+            <strong>조위 · 조조 총지휘부 (초기 5만 + 중후반 10만)</strong>
+            <span>한중 주둔 5만으로 요충지 사수 → 제 60일 친정 본대 10만 추가 합류 대반격</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label for="gemini-key-input">Google Gemini API Key <span class="label-note">(선택 — 서버 환경변수 미설정 시 입력, 비워두면 내장 전술 AI로 즉시 실행)</span></label>
+        <input type="password" id="gemini-key-input" placeholder="AIza... (입력 시 현지 지휘관·참모가 Gemini로 구동)" autocomplete="off" />
+      </div>
+
+      <button type="button" id="join-match-btn" class="primary-btn full-width">
+        전장 합류 및 사령부 개설
+      </button>
+      <p id="lobby-status" class="status-text">사령부 서버 상태를 확인하는 중...</p>
+    </div>
+  </div>
+
+  <!-- 메인 사령부 화면 -->
+  <div id="game-container" class="hidden">
+    <!-- 상단 HUD -->
+    <header class="hud-bar">
+      <div class="hud-left">
+        <span id="hud-faction-badge" class="badge shu">촉한 · 유비</span>
+        <span id="hud-hq-location" class="hud-item">본영: <strong>가맹관</strong></span>
+        <span id="hud-ai-badge" class="hud-item ai-mode">AI: 전술 폴백</span>
+        <span id="hud-connection-status" class="hud-item online">● 연결됨</span>
+      </div>
+
+      <div class="hud-center">
+        <div class="timer-box">
+          <span class="timer-label">원정 경과</span>
+          <span id="hud-game-day" class="timer-value">제 1.0 일 / 120일</span>
+          <div class="progress-track">
+            <div id="hud-day-progress" class="progress-fill" style="width: 1%;"></div>
+          </div>
+          <span id="hud-timescale-note" class="timer-sub">1일=60초</span>
+        </div>
+      </div>
+
+      <div class="hud-right">
+        <span id="hud-total-troops" class="hud-item">야전 병력: <strong>0명</strong></span>
+        <span id="hud-hq-supplies" class="hud-item">본영 군량: <strong>0</strong></span>
+        <button type="button" id="open-form-unit-btn" class="accent-btn">+ 부대 편성</button>
+        <button type="button" id="open-api-modal-btn" class="ghost-btn" title="Gemini API 키 설정">Gemini 설정</button>
+        <button type="button" id="force-end-btn" class="danger-btn">대전 종료</button>
+      </div>
+    </header>
+
+    <!-- 중앙 3단 작전실 -->
+    <main class="main-grid">
+      <!-- 좌측: 휘하 AI 지휘관 부대 목록 -->
+      <section class="panel left-panel">
+        <div class="panel-header">
+          <h2>휘하 AI 지휘관 및 야전군</h2>
+          <span id="units-count-badge" class="hint-text">0부대</span>
+        </div>
+        <div class="sub-banner" id="supply-network-banner">
+          보급선 정상 · 본영 기준 최근 보고 정보 표시
+        </div>
+        <div class="sub-banner" id="expedition-status-banner">
+          조조 친정 10만 본대: 제 60일 합류 예정
+        </div>
+        <div id="units-list" class="scroll-area"></div>
+      </section>
+
+      <!-- 중앙: 초대형 실사 지형 작전도 (비가시 5,016 구역 지형 엔진 + 아군 기동) + 전령 큐 -->
+      <section class="panel center-panel">
+        <div class="panel-header">
+          <h2>한중·관중·파촉 실사 작전도 (성도–한중–장안 광역 전장)</h2>
+          <div class="map-toolbar">
+            <button type="button" id="map-zoom-in-btn" class="tool-btn" title="확대">+</button>
+            <button type="button" id="map-zoom-out-btn" class="tool-btn" title="축소">−</button>
+            <button type="button" id="map-center-hq-btn" class="tool-btn">본영</button>
+            <button type="button" id="map-center-hanzhong-btn" class="tool-btn">한중 분지</button>
+            <button type="button" id="map-fit-btn" class="tool-btn">전체 전장</button>
+          </div>
+        </div>
+
+        <div class="map-legend">
+          <span><i class="swatch ally"></i>아군 기동 부대</span>
+          <span><i class="swatch supply"></i>활성 도로 보급선</span>
+          <span><i class="swatch road"></i>역사 가도(협곡로)</span>
+          <span><i class="swatch courier"></i>이동 중 전령</span>
+          <span><i class="swatch enemy"></i>보고된 적 목격(?!)</span>
+          <span><i class="swatch fire"></i>화공·교전</span>
+          <span><i class="swatch fog"></i>전장의 안개</span>
+        </div>
+
+        <div class="map-wrapper" id="map-wrapper">
+          <canvas id="hex-map-canvas"></canvas>
+
+          <div id="selected-hex-card" class="hex-intel-card">
+            <div class="hex-card-head">
+              <strong id="hex-card-title">실사 지도의 원하는 지점을 클릭해 작전 목표 지정</strong>
+              <span id="hex-card-age" class="hex-age">드래그: 이동 · 휠: 확대/축소</span>
+            </div>
+            <div id="hex-card-body" class="hex-card-body">
+              전장의 안개 너머 적정과 성채 현황은 보고 전령이 본영에 도착할 때 작전도에 기록됩니다.
+            </div>
+          </div>
+        </div>
+
+        <div class="queue-box">
+          <div class="queue-header">
+            <h3>실시간 파발 전령 현황 (명령 하달 · 보고 귀환)</h3>
+            <span id="messenger-count-badge" class="hint-text">0명 이동 중</span>
+          </div>
+          <div id="active-queue-list" class="queue-list">
+            <div class="empty-msg">현재 이동 중인 파발 전령이 없습니다.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 우측: 대전략 포고 + 전령 급보 로그 -->
+      <section class="panel right-panel">
+        <div class="grand-strategy-box">
+          <div class="gs-header">
+            <strong>전군 대전략 기조</strong>
+            <span id="gs-debuff-badge" class="gs-debuff">복잡도 디버프: -0%</span>
+          </div>
+          <p id="gs-current-text" class="gs-text">초기 대전략을 불러오는 중...</p>
+          <p id="gs-advisor-note" class="gs-note">참모 평가 대기 중</p>
+          <div class="gs-input-row">
+            <input type="text" id="gs-input" placeholder="새 대전략 입력 (예: 정군산 집중 공성, 기병은 적 보급선 차단)" autocomplete="off" />
+            <button type="button" id="set-gs-btn" class="accent-btn">포고</button>
+          </div>
+        </div>
+
+        <div class="panel-header">
+          <h2>전령 급보 및 전황 보고록</h2>
+          <button type="button" id="clear-reports-btn" class="ghost-btn small">비우기</button>
+        </div>
+        <div id="report-log-list" class="scroll-area report-feed"></div>
+      </section>
+    </main>
+
+    <!-- 하단: 실시간 명령 하달 및 보급 수송 콘솔 -->
+    <footer class="command-bar">
+      <div class="command-controls">
+        <select id="order-target-select" aria-label="대상 부대 선택">
+          <option value="">-- 대상 지휘관/부대 선택 --</option>
+        </select>
+
+        <div class="target-hex-pill">
+          목표 좌표: <strong id="order-target-hex-label">미지정 (지도 클릭)</strong>
+          <button type="button" id="clear-target-hex-btn" class="mini-x" title="좌표 해제">✕</button>
+        </div>
+
+        <div class="mode-group">
+          <label><input type="radio" name="commandMode" value="STRICT" /> 명령 엄수</label>
+          <label><input type="radio" name="commandMode" value="PLAN_FOLLOW" checked /> 작전 계획</label>
+          <label><input type="radio" name="commandMode" value="DELEGATED" /> 현지 전권위임</label>
+        </div>
+
+        <div class="quick-tactics">
+          <button type="button" class="tactic-chip" data-tactic="지정 지점으로 즉시 진격하여 확보하라.">진격</button>
+          <button type="button" class="tactic-chip" data-tactic="적 성채를 포위하고 공성전을 개시하라.">공성</button>
+          <button type="button" class="tactic-chip" data-tactic="숲과 지형을 이용해 지정 지점에 화공을 펼쳐라!">화공</button>
+          <button type="button" class="tactic-chip" data-tactic="인근 숲이나 산악 험지에 매복하여 적을 기습하라.">매복</button>
+          <button type="button" class="tactic-chip" data-tactic="적 도로 보급선 후방으로 우회하여 보급로를 차단하라!">보급차단</button>
+          <button type="button" class="tactic-chip" data-tactic="현재 거점을 사수하며 적의 공세를 막아내라.">사수</button>
+          <button type="button" class="tactic-chip" data-tactic="아군 거점으로 회군하여 군량을 보충하라.">보급복귀</button>
+        </div>
+
+        <span id="messenger-eta-preview" class="eta-badge">전령 예상 도달: -</span>
+      </div>
+
+      <div class="command-input-row">
+        <input
+          type="text"
+          id="order-text-input"
+          placeholder="현지 AI 지휘관에게 보낼 구체적 작전 명령을 입력하세요 (Enter로 즉시 전령 급파)..."
+          autocomplete="off"
+        />
+        <button type="button" id="send-order-btn" class="primary-btn">전령 급파</button>
+        <button type="button" id="dispatch-supply-btn" class="supply-btn" title="보급병이 편성된 부대로 지정 목표에 군량 수송">
+          보급 수송 (한도: <span id="supply-cap-preview">0</span>)
+        </button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- 신규 부대 편성 모달 (정예 3종 + 일반 3종 + 보급병) -->
+  <div id="form-unit-modal" class="overlay hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>신규 야전군 편성 및 출진</h2>
+        <button type="button" id="close-modal-btn" class="close-btn">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="form-row">
+          <div class="form-group">
+            <label for="form-origin-castle">출진 아군 성채</label>
+            <select id="form-origin-castle"></select>
+          </div>
+          <div class="form-group">
+            <label for="form-target-hex">목표 헥스 좌표 (선택)</label>
+            <input type="text" id="form-target-hex" placeholder="예: 14,15 (비우면 출진지 주둔)" />
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="form-commander-select">주장 (대기 장수)</label>
+            <select id="form-commander-select"></select>
+          </div>
+          <div class="form-group">
+            <label for="form-deputy-select">부장 / 참모 (선택)</label>
+            <select id="form-deputy-select"><option value="">없음</option></select>
+          </div>
+        </div>
+
+        <div class="preset-row">
+          <span>편제 프리셋:</span>
+          <button type="button" class="ghost-btn small preset-btn" data-preset="balanced">균형 야전군</button>
+          <button type="button" class="ghost-btn small preset-btn" data-preset="siege">정예 공성군</button>
+          <button type="button" class="ghost-btn small preset-btn" data-preset="raider">보급차단 기병</button>
+          <button type="button" class="ghost-btn small preset-btn" data-preset="logistics">치중 수송대</button>
+        </div>
+
+        <div class="troop-sliders">
+          <div class="slider-item">
+            <label>일반 기병 (<span id="pool-cavalry">0</span>명 가용): <strong id="val-cavalry">1000</strong>명</label>
+            <input type="range" id="input-cavalry" min="0" max="6000" step="200" value="1000" />
+          </div>
+          <div class="slider-item elite">
+            <label>정예 기병 (<span id="pool-eliteCavalry">0</span>명 가용): <strong id="val-eliteCavalry">400</strong>명</label>
+            <input type="range" id="input-eliteCavalry" min="0" max="3000" step="200" value="400" />
+          </div>
+
+          <div class="slider-item">
+            <label>일반 보병 (<span id="pool-infantry">0</span>명 가용): <strong id="val-infantry">2000</strong>명</label>
+            <input type="range" id="input-infantry" min="0" max="10000" step="200" value="2000" />
+          </div>
+          <div class="slider-item elite">
+            <label>정예 보병 (<span id="pool-eliteInfantry">0</span>명 가용): <strong id="val-eliteInfantry">800</strong>명</label>
+            <input type="range" id="input-eliteInfantry" min="0" max="4000" step="200" value="800" />
+          </div>
+
+          <div class="slider-item">
+            <label>일반 궁병 (<span id="pool-archers">0</span>명 가용): <strong id="val-archers">1200</strong>명</label>
+            <input type="range" id="input-archers" min="0" max="6000" step="200" value="1200" />
+          </div>
+          <div class="slider-item elite">
+            <label>정예 궁병 (<span id="pool-eliteArchers">0</span>명 가용): <strong id="val-eliteArchers">400</strong>명</label>
+            <input type="range" id="input-eliteArchers" min="0" max="3000" step="200" value="400" />
+          </div>
+
+          <div class="slider-item supply">
+            <label>보급병 (전투력↓ 보급↑ · <span id="pool-supplyTroops">0</span>명 가용): <strong id="val-supplyTroops">800</strong>명</label>
+            <input type="range" id="input-supplyTroops" min="0" max="5000" step="200" value="800" />
+          </div>
+          <div class="slider-item">
+            <label>휴대 군량: <strong id="val-supplyDays">15</strong>일분</label>
+            <input type="range" id="input-supplyDays" min="5" max="30" step="1" value="15" />
+          </div>
+        </div>
+
+        <div id="unit-stats-preview" class="stats-preview"></div>
+
+        <div class="form-group">
+          <label for="form-command-mode">지휘 권한 및 초기 작전 지침</label>
+          <div class="form-row">
+            <select id="form-command-mode">
+              <option value="PLAN_FOLLOW">작전 계획 이행</option>
+              <option value="DELEGATED">현지 전권위임</option>
+              <option value="STRICT">명령 엄수</option>
+            </select>
+            <input type="text" id="form-standing-order" placeholder="예: 정군산 방면 증원 및 화공 지원" />
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" id="submit-form-unit-btn" class="primary-btn full-width">부대 편성 및 출진 하달</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Gemini API 키 실시간 설정 모달 -->
+  <div id="api-modal" class="overlay hidden">
+    <div class="modal-card compact">
+      <div class="modal-header">
+        <h2>Google Gemini API 연동 설정</h2>
+        <button type="button" id="close-api-modal-btn" class="close-btn">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc">
+          API 키를 입력하면 현지 AI 지휘관들의 명령 해석, 자율 전술 판단(화공·공성·보급로 차단), 참모 대전략 평가가 Google Gemini API로 즉시 전환됩니다.
+        </p>
+        <div class="form-group">
+          <label for="runtime-gemini-key">Gemini API Key</label>
+          <input type="password" id="runtime-gemini-key" placeholder="AIza..." autocomplete="off" />
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="save-gemini-key-btn" class="primary-btn full-width">이번 대전에 적용</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="./js/combatStats.js"></script>
+  <script src="./js/wsClient.js"></script>
+  <script src="./js/hexMapRenderer.js"></script>
+  <script src="./js/uiUpdater.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>

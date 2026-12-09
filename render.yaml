@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: hanzhong-rts
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+      - key: DEFAULT_REAL_SECONDS_PER_DAY
+        value: "60"
+      - key: GEMINI_API_KEY
+        sync: false
