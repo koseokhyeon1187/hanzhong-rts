@@ -14,7 +14,7 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     geminiConfigured: !!process.env.GEMINI_API_KEY,
-    model: process.env.GEMINI_MODEL || "gemini-2.5-flash",
+    model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
     defaultRealSecondsPerDay: Number(process.env.DEFAULT_REAL_SECONDS_PER_DAY || 60),
     activeMatches: matches.size
   });

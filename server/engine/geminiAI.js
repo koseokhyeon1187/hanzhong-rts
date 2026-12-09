@@ -7,7 +7,7 @@ const { hexDistanceByKey } = require("../map/hexMath");
  * - API 키가 없거나 일시적 호출 오류/지연 시 즉시 정교한 내장 휴리스틱 전술 엔진으로 폴백한다.
  */
 
-const DEFAULT_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+const DEFAULT_MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 const VALID_ACTIONS = new Set([
   "MARCH",
   "ATTACK",
@@ -28,9 +28,21 @@ async function callGeminiJSON(systemPrompt, userPrompt, apiKey, timeoutMs = 1100
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
+    const model = process.env.GEMINI_MODEL || DEFAULT_MODEL;
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-      DEFAULT_MODEL
+      model
     )}:generateContent?key=${encodeURIComponent(key)}`;
+
+    const generationConfig = {
+      maxOutputTokens: 800,
+      responseMimeType: "application/json"
+    };
+
+    // Gemini 3.x / 4.x 모델은 thinkingLevel 사용 (flash-lite 계열은 MINIMAL 지원으로 응답 속도·비용 최적화)
+    if (/gemini-(3|4)/i.test(model)) {
+      const level = /flash-lite/i.test(model) ? "MINIMAL" : "LOW";
+      generationConfig.thinkingConfig = { thinkingLevel: level };
+    }
 
     const res = await fetch(url, {
       method: "POST",
@@ -39,22 +51,21 @@ async function callGeminiJSON(systemPrompt, userPrompt, apiKey, timeoutMs = 1100
       body: JSON.stringify({
         system_instruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: "user", parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          temperature: 0.45,
-          maxOutputTokens: 520,
-          responseMimeType: "application/json"
-        }
+        generationConfig
       })
     });
 
     if (!res.ok) {
       const errText = await res.text().catch(() => "");
-      console.warn(`[Gemini] HTTP ${res.status}: ${errText.slice(0, 180)}`);
+      console.warn(`[Gemini:${model}] HTTP ${res.status}: ${errText.slice(0, 180)}`);
       return null;
     }
 
     const data = await res.json();
-    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+    const parts = data?.candidates?.[0]?.content?.parts || [];
+    // thought 요약 파트를 제외하고 최종 JSON 텍스트 파트 추출
+    const textPart = parts.find((p) => !p.thought && typeof p.text === "string") || parts[0];
+    const text = textPart?.text;
     if (!text) return null;
 
     const cleaned = text.replace(/^```json\s*/i, "").replace(/\s*```$/i, "").trim();

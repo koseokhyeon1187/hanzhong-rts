@@ -1539,14 +1539,23 @@ class MatchSimulation {
         supplyDays < 4.0 ||
         (!unit.supplyConnected && supplyDays < 7.0);
 
-      // STRICT 모드여도 명령이 patience*1.6 이상 오지 않거나 아사 직전이면 자율 생존 행동
+      const vis = this.getUnitVisionData(unit);
+      const enemySpotted = vis.spottedEnemies.length > 0;
+      const isIdle = unit.path.length === 0;
+
+      // STRICT 모드여도 명령이 patience*1.8 이상 오지 않거나 아사 직전이면 자율 생존 행동
       const overdue =
         unit.commandMode === "STRICT"
-          ? sinceOrder >= patience * 1.7 || isUrgentCrisis
-          : sinceOrder >= patience * 0.7 || unit.path.length === 0 || isUrgentCrisis;
+          ? sinceOrder >= patience * 1.8 || isUrgentCrisis
+          : sinceOrder >= patience * 0.9 || isIdle || enemySpotted || isUrgentCrisis;
 
       if (this.world.gameDay >= unit.nextAutonomyDay && overdue) {
-        unit.nextAutonomyDay = this.world.gameDay + 0.55 + Math.random() * 0.25;
+        // 적 조우·목적지 도착·위기 시엔 빠른 대응(1.0일), 평시 순항 행군 중엔 API 절감(2.4일)
+        const cooldown =
+          enemySpotted || isUrgentCrisis || isIdle
+            ? 0.95 + Math.random() * 0.35
+            : 2.3 + Math.random() * 0.5;
+        unit.nextAutonomyDay = this.world.gameDay + cooldown;
         this.invokeCommanderDecision(unit, "AUTONOMOUS", null);
       }
     }
