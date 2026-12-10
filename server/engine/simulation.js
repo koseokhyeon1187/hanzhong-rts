@@ -392,7 +392,12 @@ class MatchSimulation {
     const existing = this.players[faction];
     if (existing && existing.playerId === playerId) {
       existing.nickname = nickname || existing.nickname;
-      return { ok: true, rejoin: this.status === "RUNNING", faction };
+      return {
+        ok: true,
+        rejoin: this.status === "RUNNING",
+        waiting: this.status === "WAITING",
+        faction
+      };
     }
     if (existing && !existing.isAI && existing.playerId !== playerId) {
       return { ok: false, reason: `${faction === "SHU" ? "촉한" : "조위"} 진영은 이미 다른 지휘관이 선점했습니다.` };

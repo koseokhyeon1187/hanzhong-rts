@@ -333,6 +333,10 @@
       card.className = `room-card ${r.matchId === watchedMatchId ? "active" : ""}`;
       const shuName = r.players?.SHU?.nickname || "대기 중";
       const weiName = r.players?.WEI?.nickname || "대기 중";
+      const cleanupNote =
+        r.connectedClients === 0 && typeof r.emptyCleanupInSec === "number"
+          ? `<br/><span style="color:#e09f3e;">빈 방 감지 · ${r.emptyCleanupInSec}초 후 자동 정리</span>`
+          : "";
       card.innerHTML = `
         <div class="room-top">
           <span style="color:#d6a456;">${r.matchId}</span>
@@ -341,7 +345,7 @@
         <div class="room-meta">
           모드: ${r.mode === "SOLO_AI" ? "1인 AI전" : "2인 PvP"} (접속 ${r.connectedClients}명)<br/>
           촉한: ${shuName} | 조위: ${weiName}<br/>
-          승점: 촉 ${r.scoreEstimate?.SHU || 0} vs 위 ${r.scoreEstimate?.WEI || 0}
+          승점: 촉 ${r.scoreEstimate?.SHU || 0} vs 위 ${r.scoreEstimate?.WEI || 0}${cleanupNote}
         </div>
       `;
       card.addEventListener("click", () => {

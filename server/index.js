@@ -8,6 +8,9 @@ const { getGeminiStats } = require("./engine/geminiAI");
 
 const PORT = Number(process.env.PORT || 3000);
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "admin";
+// 접속자 0명인 빈 방 자동 정리 유예 시간 (새로고침·재연결 보호 후 자동 삭제 및 API 호출 중단)
+const EMPTY_RUNNING_TTL_MS = Math.max(10, Number(process.env.EMPTY_ROOM_CLEANUP_SECONDS || 60)) * 1000;
+const EMPTY_WAITING_TTL_MS = 20 * 1000;
 
 const app = express();
 app.use(express.json());
@@ -31,7 +34,7 @@ app.get("/api/health", (_req, res) => {
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server });
 
-// matchId -> { sim: MatchSimulation, sockets: Map<ws, { faction, playerId }>, adminSockets: Set<ws> }
+// matchId -> { sim, sockets, adminSockets, emptySince, cleanupTimer }
 const matches = new Map();
 // 인증된 관리자 소켓 Set
 const adminClients = new Set();
@@ -40,6 +43,51 @@ function sendJSON(ws, payload) {
   if (ws && ws.readyState === 1) {
     ws.send(JSON.stringify(payload));
   }
+}
+
+function notifyAdminMatchList() {
+  if (adminClients.size === 0) return;
+  const summary = getMatchesSummary();
+  const gStats = getGeminiStats();
+  for (const aws of adminClients) {
+    sendJSON(aws, { type: "ADMIN_MATCH_LIST", matches: summary, geminiStats: gStats });
+  }
+}
+
+function cancelEmptyRoomCleanup(room) {
+  if (!room) return;
+  if (room.cleanupTimer) {
+    clearTimeout(room.cleanupTimer);
+    room.cleanupTimer = null;
+  }
+  room.emptySince = null;
+  room.cleanupAt = null;
+}
+
+function scheduleEmptyRoomCleanup(matchId) {
+  const room = matches.get(matchId);
+  if (!room || room.sockets.size > 0) return;
+  if (room.cleanupTimer) return; // 이미 정리 예약됨
+
+  const ttlMs = room.sim.status === "WAITING" ? EMPTY_WAITING_TTL_MS : EMPTY_RUNNING_TTL_MS;
+  room.emptySince = Date.now();
+  room.cleanupAt = room.emptySince + ttlMs;
+
+  console.log(
+    `[빈 방 감지] ${matchId} 접속자 0명 — ${Math.round(ttlMs / 1000)}초 내 재접속 없으면 자동 정리 예정`
+  );
+
+  room.cleanupTimer = setTimeout(() => {
+    const current = matches.get(matchId);
+    if (!current || current.sockets.size > 0) return;
+    current.cleanupTimer = null;
+    current.sim.stop("NONE", "접속자가 0명인 상태가 지속되어 빈 방이 자동 정리되었습니다.");
+    matches.delete(matchId);
+    console.log(`[빈 방 자동 정리 완료] ${matchId} 삭제됨 (남은 활성 방: ${matches.size}개)`);
+    notifyAdminMatchList();
+  }, ttlMs);
+
+  notifyAdminMatchList();
 }
 
 function getMatchesSummary() {
@@ -55,6 +103,10 @@ function getMatchesSummary() {
       realSecondsPerGameDay: sim.realSecondsPerGameDay,
       players: sim.players,
       connectedClients: room.sockets.size,
+      emptyCleanupInSec:
+        room.sockets.size === 0 && room.cleanupAt
+          ? Math.max(0, Math.ceil((room.cleanupAt - Date.now()) / 1000))
+          : null,
       geminiEnabled: !!sim.geminiApiKey,
       caoCaoExpedition: sim.world.caoCaoExpedition,
       scoreEstimate: sim.computeCampaignScore()
@@ -183,6 +235,7 @@ wss.on("connection", (ws) => {
       const targetId = String(msg.matchId || "").trim();
       const room = matches.get(targetId);
       if (room) {
+        cancelEmptyRoomCleanup(room);
         room.sim.stop("NONE", "관리자에 의해 대전 방이 종료되었습니다.");
         matches.delete(targetId);
       }
@@ -209,13 +262,21 @@ wss.on("connection", (ws) => {
 
       let room = matches.get(matchId);
       if (!room || room.sim.status === "ENDED") {
+        if (room) cancelEmptyRoomCleanup(room);
         const sim = new MatchSimulation(matchId, {
           mode,
           realSecondsPerGameDay,
           geminiApiKey: geminiApiKey || process.env.GEMINI_API_KEY || "",
           onBroadcast: (evType, extra) => broadcastMatchEvent(matchId, evType, extra)
         });
-        room = { sim, sockets: new Map(), adminSockets: new Set() };
+        room = {
+          sim,
+          sockets: new Map(),
+          adminSockets: new Set(),
+          emptySince: null,
+          cleanupAt: null,
+          cleanupTimer: null
+        };
         matches.set(matchId, room);
       } else if (geminiApiKey && !room.sim.geminiApiKey) {
         room.sim.geminiApiKey = geminiApiKey;
@@ -229,13 +290,9 @@ wss.on("connection", (ws) => {
 
       boundMatchId = matchId;
       room.sockets.set(ws, { faction, playerId });
-
-      // 인증된 관리자들에게 방 목록 즉시 알림
-      const summary = getMatchesSummary();
-      const gStats = getGeminiStats();
-      for (const aws of adminClients) {
-        sendJSON(aws, { type: "ADMIN_MATCH_LIST", matches: summary, geminiStats: gStats });
-      }
+      // 플레이어 접속(또는 재접속) 시 빈 방 자동 정리 타이머 취소
+      cancelEmptyRoomCleanup(room);
+      notifyAdminMatchList();
 
       if (res.waiting) {
         sendJSON(ws, {
@@ -349,15 +406,23 @@ wss.on("connection", (ws) => {
     }
 
     if (action === "FORCE_END_MATCH") {
+      cancelEmptyRoomCleanup(room);
       room.sim.stop("NONE", `${faction === "SHU" ? "촉한" : "조위"} 사령관의 요청으로 대전이 종료되었습니다.`);
       matches.delete(room.sim.matchId);
+      notifyAdminMatchList();
       return;
     }
   });
 
   ws.on("close", () => {
     if (boundMatchId && matches.has(boundMatchId)) {
-      matches.get(boundMatchId).sockets.delete(ws);
+      const r = matches.get(boundMatchId);
+      r.sockets.delete(ws);
+      if (r.sockets.size === 0) {
+        scheduleEmptyRoomCleanup(boundMatchId);
+      } else {
+        notifyAdminMatchList();
+      }
     }
     if (watchedMatchId && matches.has(watchedMatchId)) {
       matches.get(watchedMatchId).adminSockets.delete(ws);
